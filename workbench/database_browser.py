@@ -95,6 +95,21 @@ class DatabaseTreeItem(QTreeWidgetItem):
         # Set icon based on type
         self.update_icon()
 
+        # If this object can be expanded (connection, schema, table), ensure an expand
+        # indicator is shown even if children are currently absent so users can reopen
+        # collapsed nodes.
+        if self.object_type in (
+            DatabaseObjectType.CONNECTION,
+            DatabaseObjectType.SCHEMA,
+            DatabaseObjectType.TABLE,
+        ):
+            try:
+                self.setChildIndicatorPolicy(
+                    QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator
+                )
+            except Exception:
+                pass
+
     def set_folder(
         self,
         folder_name: str,
@@ -111,6 +126,14 @@ class DatabaseTreeItem(QTreeWidgetItem):
 
         self.setText(0, folder_name)
         self.update_icon()
+        # Folders are lazy-loaded; mark as not loaded and show the expand indicator
+        self.loaded = False
+        try:
+            self.setChildIndicatorPolicy(
+                QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator
+            )
+        except Exception:
+            pass
 
     def set_connection(self, connection_name: str):
         """Set as connection item"""
@@ -146,7 +169,11 @@ class DatabaseTreeItem(QTreeWidgetItem):
 
     def needs_loading(self) -> bool:
         """Check if this item needs to load children"""
-        return not self.loaded and (
+        # If the item is marked loaded but has no children (they may have been
+        # removed elsewhere), treat it as needing loading so expand will work.
+        has_no_children = self.childCount() == 0
+
+        return (not self.loaded or has_no_children) and (
             self.object_type
             in [
                 DatabaseObjectType.CONNECTION,
@@ -335,6 +362,7 @@ class DatabaseBrowser(QDockWidget):
 
         # Connect signals
         self.tree.itemExpanded.connect(self.on_item_expanded)
+        self.tree.itemCollapsed.connect(self.on_item_collapsed)
         self.tree.itemClicked.connect(self.on_item_clicked)
         self.tree.itemDoubleClicked.connect(self.on_item_double_clicked)
         self.tree.customContextMenuRequested.connect(self.show_context_menu)
@@ -1031,6 +1059,31 @@ class DatabaseBrowser(QDockWidget):
             else:
                 # For tables and other objects, emit signal for query generation
                 self.object_double_clicked.emit(item)
+
+    def on_item_collapsed(self, item: QTreeWidgetItem):
+        """Handle item collapse: mark for reload so it can be reopened"""
+        if not isinstance(item, DatabaseTreeItem):
+            return
+
+        # For expandable items, clear children and mark as not loaded so
+        # expanding will trigger a reload (useful if children were cleared elsewhere)
+        if item.object_type in (
+            DatabaseObjectType.CONNECTION,
+            DatabaseObjectType.SCHEMA,
+            DatabaseObjectType.FOLDER,
+            DatabaseObjectType.TABLE,
+        ):
+            try:
+                item.takeChildren()
+            except Exception:
+                pass
+            item.loaded = False
+            try:
+                item.setChildIndicatorPolicy(
+                    QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator
+                )
+            except Exception:
+                pass
 
     def _ensure_schema_folder_structure(self, schema_item: "DatabaseTreeItem"):
         """Ensure a schema node has its standard folder children (Tables/Views/Stored Procedures/Functions).

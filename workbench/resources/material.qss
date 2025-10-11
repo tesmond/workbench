@@ -1,0 +1,99 @@
+/* Minimal Qt Material-like stylesheet
+   This is a compact, opinionated stylesheet to give the app a polished look.
+   It's not a full port of qt-material but provides modern colors for widgets.
+*/
+
+/* Base window */
+QWidget {
+  background: #263238;
+  color: #ECEFF1;
+  selection-background-color: #80CBC4;
+  selection-color: #263238;
+}
+
+QMenuBar, QMenu, QToolBar {
+  background: #2B3940;
+  color: #ECEFF1;
+}
+
+QPushButton {
+  background: #4CAF50;
+  color: #ffffff;
+  border-radius: 4px;
+  padding: 6px 10px;
+}
+QPushButton:hover {
+  background: #66BB6A;
+}
+QPushButton:pressed {
+  background: #388E3C;
+}
+
+QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QComboBox {
+  background: #37474F;
+  border: 1px solid #455A64;
+  color: #ECEFF1;
+  padding: 4px;
+  border-radius: 4px;
+}
+
+QTreeWidget, QListWidget, QTableView {
+  background: #263238;
+  alternate-background-color: #28333A;
+  border: 1px solid #37474F;
+}
+
+QHeaderView::section {
+  background: #2B3940;
+  color: #ECEFF1;
+  padding: 6px;
+  border: 1px solid #37474F;
+}
+
+QProgressBar {
+  background: #37474F;
+  border: 1px solid #455A64;
+  color: #ECEFF1;
+  text-align: center;
+}
+QProgressBar::chunk {
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                              stop:0 #80CBC4, stop:1 #26A69A);
+}
+
+QTabBar::tab {
+  background: #2B3940;
+  color: #ECEFF1;
+  padding: 6px 10px;
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+QTabBar::tab:selected {
+  background: #37474F;
+}
+
+QScrollBar:vertical {
+  background: #263238;
+  width: 12px;
+  margin: 0px;
+}
+QScrollBar::handle:vertical {
+  background: #455A64;
+  min-height: 20px;
+  border-radius: 6px;
+}
+
+/* Dialogs */
+QMessageBox {
+  background: #263238;
+  color: #ECEFF1;
+}
+
+/* Small tweaks */
+QToolButton {
+  background: transparent;
+  color: #ECEFF1;
+}
+
+/* Make icons appear crisp on dark bg */
+QLabel { color: #ECEFF1; }

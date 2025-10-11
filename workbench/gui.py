@@ -517,6 +517,83 @@ class MainWindow(QMainWindow):
         view_menu = menubar.addMenu("View")
         view_menu.addAction(self.db_browser.toggleViewAction())
 
+        # Settings menu
+        settings_menu = menubar.addMenu("Settings")
+
+        # Theme submenu
+        theme_menu = settings_menu.addMenu("Theme")
+
+        themes = [
+            ("System", "system"),
+            ("Light", "light"),
+            ("Dark", "dark"),
+            ("Material (Dark)", "material"),
+            ("Material (Light)", "material_light"),
+        ]
+
+        for label, theme_key in themes:
+            action = QAction(label, self)
+            action.setCheckable(True)
+            action.triggered.connect(
+                lambda checked, t=theme_key: self.on_theme_selected(t)
+            )
+            theme_menu.addAction(action)
+
+        # Keep a reference to theme menu for updating checked state
+        self._theme_menu = theme_menu
+
+        # Initialize checked state based on settings
+        try:
+            current = settings.ui.theme
+            for action in self._theme_menu.actions():
+                # action text maps to theme keys in the same order
+                label = action.text()
+                key_map = {
+                    "System": "system",
+                    "Light": "light",
+                    "Dark": "dark",
+                    "Material (Dark)": "material",
+                    "Material (Light)": "material_light",
+                }
+                theme_key = key_map.get(label)
+                action.setChecked(theme_key == current)
+        except Exception:
+            pass
+
+    def on_theme_selected(self, theme_key: str):
+        """Handle theme selection from menu"""
+        # Uncheck all, then check the selected
+        for action in self._theme_menu.actions():
+            action.setChecked(False)
+        # Mark the selected one
+        for action in self._theme_menu.actions():
+            if action.text() == "System" and theme_key == "system":
+                action.setChecked(True)
+            if action.text() == "Light" and theme_key == "light":
+                action.setChecked(True)
+            if action.text() == "Dark" and theme_key == "dark":
+                action.setChecked(True)
+            if action.text() == "Material (Dark)" and theme_key == "material":
+                action.setChecked(True)
+            if action.text() == "Material (Light)" and theme_key == "material_light":
+                action.setChecked(True)
+
+        # Apply theme via Application instance
+        app = QApplication.instance()
+        try:
+            if hasattr(app, "apply_theme"):
+                app.apply_theme(theme_key)
+            else:
+                # Fallback: update settings and prompt restart
+                settings.ui.theme = theme_key
+                QMessageBox.information(
+                    self,
+                    "Theme Changed",
+                    "Theme selection will take effect after restart.",
+                )
+        except Exception as e:
+            QMessageBox.warning(self, "Theme Error", f"Failed to apply theme: {e}")
+
         # Query menu
         query_menu = menubar.addMenu("Query")
 

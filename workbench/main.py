@@ -5,11 +5,12 @@ Main application entry point for SQL Workbench.
 import asyncio
 import logging
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt, QTimer, QtMsgType, qInstallMessageHandler
-from PyQt6.QtGui import QColor, QFont, QIcon, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette, QPixmap
 from PyQt6.QtWidgets import QApplication, QMessageBox, QSplashScreen
 
 from .config import settings
@@ -52,10 +53,95 @@ def setup_application_style(app: QApplication):
     app.setOrganizationDomain("mysql-workbench-python.org")
 
     # Set default font
+    # Ensure Roboto is available if requested as default
+    try:
+        font_name = settings.editor.font_family
+        if font_name and font_name.lower() == "roboto":
+            # Check for bundled font file
+            fonts_dir = Path(__file__).parent / "resources" / "fonts"
+            fonts_dir.mkdir(parents=True, exist_ok=True)
+
+            # Prefer variable fonts if present (look for filenames containing 'Variable')
+            registered = False
+            try:
+                candidates = list(fonts_dir.glob("Roboto*.ttf"))
+                # Prefer variable fonts
+                var_fonts = [
+                    p
+                    for p in candidates
+                    if "Variable" in p.name or "variable" in p.name
+                ]
+                chosen = (
+                    var_fonts[0]
+                    if var_fonts
+                    else (candidates[0] if candidates else None)
+                )
+
+                if chosen and chosen.exists():
+                    try:
+                        id_ = QFontDatabase.addApplicationFont(str(chosen))
+                        if id_ != -1:
+                            families = QFontDatabase.applicationFontFamilies(id_)
+                            logging.info(
+                                f"Registered font families from {chosen}: {families}"
+                            )
+                            registered = True
+                    except Exception as e:
+                        logging.warning(f"Failed to register Roboto font {chosen}: {e}")
+
+                # If no local fonts found, fallback to downloading the regular Roboto TTF
+                if not registered:
+                    roboto_path = fonts_dir / "Roboto-Regular.ttf"
+                    if not roboto_path.exists():
+                        try:
+                            url = "https://raw.githubusercontent.com/google/fonts/main/apache/roboto/Roboto-Regular.ttf"
+                            logging.info(
+                                f"Downloading Roboto font from {url} to {roboto_path}"
+                            )
+                            urllib.request.urlretrieve(url, str(roboto_path))
+                            logging.info("Roboto font downloaded successfully")
+                        except Exception as e:
+                            logging.warning(f"Failed to download Roboto font: {e}")
+
+                    if roboto_path.exists():
+                        try:
+                            id_ = QFontDatabase.addApplicationFont(str(roboto_path))
+                            if id_ != -1:
+                                families = QFontDatabase.applicationFontFamilies(id_)
+                                logging.info(f"Registered font families: {families}")
+                                registered = True
+                        except Exception as e:
+                            logging.warning(f"Failed to register Roboto font: {e}")
+            except Exception as e:
+                logging.debug(f"Font registration scan failed: {e}")
+
+    except Exception:
+        pass
+
     font = QFont(settings.editor.font_family, settings.editor.font_size)
     app.setFont(font)
 
     # Apply theme if specified
+    # Support an optional 'material' theme that loads a QSS file
+    try:
+        qss_path = Path(__file__).parent / "resources" / "material.qss"
+        if settings.ui.theme == "material" and qss_path.exists():
+            with open(qss_path, "r", encoding="utf-8") as f:
+                qss = f.read()
+                app.setStyleSheet(qss)
+                return
+
+        # Support a light material variant
+        qss_light_path = Path(__file__).parent / "resources" / "material_light.qss"
+        if settings.ui.theme == "material_light" and qss_light_path.exists():
+            with open(qss_light_path, "r", encoding="utf-8") as f:
+                qss = f.read()
+                app.setStyleSheet(qss)
+                return
+    except Exception:
+        # If stylesheet fails to load, fall back to palette themes
+        pass
+
     if settings.ui.theme == "dark":
         apply_dark_theme(app)
     elif settings.ui.theme == "light":
@@ -188,6 +274,21 @@ Loading...
             return False
 
         return True
+
+    def apply_theme(self, theme_name: str):
+        """Apply a theme at runtime and persist selection in settings"""
+        try:
+            # Persist selection
+            settings.ui.theme = theme_name
+
+            # Clear existing stylesheet first
+            self.setStyleSheet("")
+
+            # Re-run setup to apply palette or qss
+            setup_application_style(self)
+            logging.info(f"Applied theme: {theme_name}")
+        except Exception as e:
+            logging.error(f"Failed to apply theme {theme_name}: {e}")
 
     def on_about_to_quit(self):
         """Handle application quit"""

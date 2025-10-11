@@ -38,7 +38,7 @@ class ConnectionProfile(BaseModel):
 class EditorSettings(BaseModel):
     """SQL Editor configuration"""
 
-    font_family: str = "Consolas"
+    font_family: str = "Roboto"
     font_size: int = 10
     tab_size: int = 4
     auto_indent: bool = True
@@ -51,7 +51,7 @@ class EditorSettings(BaseModel):
 class UISettings(BaseModel):
     """User interface settings"""
 
-    theme: str = "system"  # system, light, dark
+    theme: str = "material_light"  # system, light, dark, material, material_light
     window_geometry: Optional[Dict] = None
     splitter_states: Optional[Dict] = None
     recent_files: List[Path] = Field(default_factory=list)
