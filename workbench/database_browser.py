@@ -259,6 +259,24 @@ class DatabaseBrowserWorker(QRunnable):
                         f"Failed to load columns for {schema}.{table}: {str(e)}"
                     )
 
+            elif self.operation == "load_indexes":
+                schema = self.kwargs.get("schema")
+                table = self.kwargs.get("table")
+                try:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    indexes = loop.run_until_complete(
+                        connection.get_indexes(schema, table)
+                    )
+                    loop.close()
+
+                    self.signals.indexes_loaded.emit(schema, table, indexes)
+
+                except Exception as e:
+                    self.signals.error.emit(
+                        f"Failed to load indexes for {schema}.{table}: {str(e)}"
+                    )
+
         except Exception as e:
             self.signals.error.emit(str(e))
 
@@ -271,6 +289,7 @@ class DatabaseBrowserSignals(QObject):
     database_schemas_loaded = pyqtSignal(str, list)  # database, schemas
     tables_loaded = pyqtSignal(str, list)  # schema, tables
     columns_loaded = pyqtSignal(str, str, list)  # schema, table, columns
+    indexes_loaded = pyqtSignal(str, str, list)  # schema, table, indexes
     error = pyqtSignal(str)
 
 
@@ -587,9 +606,22 @@ class DatabaseBrowser(QDockWidget):
             if tables_folder.schema_name:
                 table_item.schema_name = tables_folder.schema_name
 
-            # Add columns placeholder
+            # Add Columns and Indexes folder placeholders under the table
             columns_item = DatabaseTreeItem(table_item)
-            columns_item.setText(0, "Columns")
+            columns_item.set_folder(
+                "Columns",
+                "columns",
+                table_item.connection_name or "",
+                tables_folder.schema_name,
+            )
+
+            indexes_item = DatabaseTreeItem(table_item)
+            indexes_item.set_folder(
+                "Indexes",
+                "indexes",
+                table_item.connection_name or "",
+                tables_folder.schema_name,
+            )
 
         tables_folder.loaded = True
 
@@ -606,25 +638,53 @@ class DatabaseBrowser(QDockWidget):
             # Set schema_name for the table
             table_item.schema_name = schema
 
-            # Add columns placeholder
+            # Add Columns and Indexes folder placeholders under the table
             columns_item = DatabaseTreeItem(table_item)
-            columns_item.setText(0, "Columns")
+            columns_item.set_folder(
+                "Columns", "columns", table_item.connection_name or "", schema
+            )
+
+            indexes_item = DatabaseTreeItem(table_item)
+            indexes_item.set_folder(
+                "Indexes", "indexes", table_item.connection_name or "", schema
+            )
 
         schema_item.loaded = True
         schema_item.setExpanded(True)
 
     def on_columns_loaded(self, schema: str, table: str, columns: List[DatabaseObject]):
         """Handle columns loaded for a table"""
-        # Find the table item
+        # Find the table item and the Columns folder under it
         table_item = self.find_table_item(schema, table)
         if not table_item:
             return
 
-        table_item.takeChildren()
+        # Find or create the Columns folder under the table
+        columns_folder = None
+        for i in range(table_item.childCount()):
+            child = table_item.child(i)
+            if (
+                isinstance(child, DatabaseTreeItem)
+                and child.object_type == DatabaseObjectType.FOLDER
+                and child.extra_data.get("folder_type") == "columns"
+            ):
+                columns_folder = child
+                break
 
+        if columns_folder is None:
+            columns_folder = DatabaseTreeItem(table_item)
+            columns_folder.set_folder(
+                "Columns",
+                "columns",
+                table_item.connection_name or "",
+                table_item.schema_name,
+            )
+
+        # Populate columns
+        columns_folder.takeChildren()
         for column in columns:
-            col_item = DatabaseTreeItem(table_item)
-            col_item.set_database_object(column, table_item.connection_name)
+            col_item = DatabaseTreeItem(columns_folder)
+            col_item.set_database_object(column, table_item.connection_name or "")
 
             # Add type info to display
             if column.extra_info:
@@ -637,8 +697,55 @@ class DatabaseBrowser(QDockWidget):
                     detail_text += f" [{key}]"
                 col_item.setText(0, f"📝 {detail_text}")
 
-        table_item.loaded = True
-        table_item.setExpanded(True)
+        columns_folder.loaded = True
+        columns_folder.setExpanded(True)
+
+    def on_indexes_loaded(self, schema: str, table: str, indexes: List[DatabaseObject]):
+        """Handle indexes loaded for a table"""
+        # Find the table item and the Indexes folder under it
+        table_item = self.find_table_item(schema, table)
+        if not table_item:
+            return
+
+        # Find or create the Indexes folder under the table
+        indexes_folder = None
+        for i in range(table_item.childCount()):
+            child = table_item.child(i)
+            if (
+                isinstance(child, DatabaseTreeItem)
+                and child.object_type == DatabaseObjectType.FOLDER
+                and child.extra_data.get("folder_type") == "indexes"
+            ):
+                indexes_folder = child
+                break
+
+        if indexes_folder is None:
+            indexes_folder = DatabaseTreeItem(table_item)
+            indexes_folder.set_folder(
+                "Indexes",
+                "indexes",
+                table_item.connection_name or "",
+                table_item.schema_name,
+            )
+
+        # Populate indexes
+        indexes_folder.takeChildren()
+        for index in indexes:
+            idx_item = DatabaseTreeItem(indexes_folder)
+            idx_item.set_database_object(index, table_item.connection_name or "")
+
+            # Display columns and uniqueness if available
+            cols = index.extra_info.get("columns") if index.extra_info else None
+            unique = index.extra_info.get("unique") if index.extra_info else False
+            label = f"🔍 {index.name}"
+            if cols:
+                label += f" ({', '.join(cols)})"
+            if unique:
+                label += " [UNIQUE]"
+            idx_item.setText(0, label)
+
+        indexes_folder.loaded = True
+        indexes_folder.setExpanded(True)
 
     def on_load_error(self, item: DatabaseTreeItem, error: str):
         """Handle loading error"""
@@ -781,6 +888,9 @@ class DatabaseBrowser(QDockWidget):
                     parent.object_name if isinstance(parent, DatabaseTreeItem) else ""
                 )
                 schema_context = item.schema_name or f"{parent_name}.{item.object_name}"
+                if not item.connection_name:
+                    return
+
                 worker = DatabaseBrowserWorker(
                     item.connection_name, "load_tables", schema=schema_context
                 )
@@ -798,6 +908,9 @@ class DatabaseBrowser(QDockWidget):
                 folder_type = item.extra_data.get("folder_type")
                 if folder_type == "tables":
                     # Load tables
+                    if not item.connection_name:
+                        return
+
                     worker = DatabaseBrowserWorker(
                         item.connection_name, "load_tables", schema=item.schema_name
                     )
@@ -806,20 +919,51 @@ class DatabaseBrowser(QDockWidget):
                         lambda error: self.on_load_error(item, error)
                     )
                     self.thread_pool.start(worker)
+                elif folder_type == "columns":
+                    # Load columns for table (parent is table item)
+                    parent = item.parent()
+                    table_name = (
+                        parent.object_name
+                        if isinstance(parent, DatabaseTreeItem)
+                        else None
+                    )
+                    if not item.connection_name or not table_name:
+                        return
 
-            elif item.object_type == DatabaseObjectType.TABLE:
-                # Load columns
-                worker = DatabaseBrowserWorker(
-                    item.connection_name,
-                    "load_columns",
-                    schema=item.schema_name,
-                    table=item.object_name,
-                )
-                worker.signals.columns_loaded.connect(self.on_columns_loaded)
-                worker.signals.error.connect(
-                    lambda error: self.on_load_error(item, error)
-                )
-                self.thread_pool.start(worker)
+                    worker = DatabaseBrowserWorker(
+                        item.connection_name,
+                        "load_columns",
+                        schema=item.schema_name,
+                        table=table_name,
+                    )
+                    worker.signals.columns_loaded.connect(self.on_columns_loaded)
+                    worker.signals.error.connect(
+                        lambda error: self.on_load_error(item, error)
+                    )
+                    self.thread_pool.start(worker)
+                elif folder_type == "indexes":
+                    parent = item.parent()
+                    table_name = (
+                        parent.object_name
+                        if isinstance(parent, DatabaseTreeItem)
+                        else None
+                    )
+                    if not item.connection_name or not table_name:
+                        return
+
+                    worker = DatabaseBrowserWorker(
+                        item.connection_name,
+                        "load_indexes",
+                        schema=item.schema_name,
+                        table=table_name,
+                    )
+                    worker.signals.indexes_loaded.connect(self.on_indexes_loaded)
+                    worker.signals.error.connect(
+                        lambda error: self.on_load_error(item, error)
+                    )
+                    self.thread_pool.start(worker)
+
+            # We don't auto-load columns on table expansion; columns are loaded when the Columns folder is expanded
 
     def on_item_clicked(self, item: QTreeWidgetItem, column: int):
         """Handle item selection"""

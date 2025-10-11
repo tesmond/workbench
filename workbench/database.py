@@ -210,6 +210,11 @@ class DatabaseAdapter(ABC):
         pass
 
     @abstractmethod
+    async def get_indexes(self, schema: str, table: str) -> List[DatabaseObject]:
+        """Get indexes for a specific table"""
+        pass
+
+    @abstractmethod
     def test_connection_sync(self) -> tuple[bool, str]:
         """Test connection synchronously"""
         pass
@@ -404,6 +409,57 @@ class MySQLAdapter(DatabaseAdapter):
                 )
 
         return columns
+
+    async def get_indexes(self, schema: str, table: str) -> List[DatabaseObject]:
+        """Get indexes for a MySQL table"""
+        # Prefer information_schema.statistics for structured output
+        query = "SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns FROM information_schema.statistics WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s GROUP BY INDEX_NAME, NON_UNIQUE"
+        result = (
+            await self.execute_query(
+                query,
+            )
+            if False
+            else await self.execute_query(
+                "SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns FROM information_schema.statistics WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s GROUP BY INDEX_NAME, NON_UNIQUE"
+            )
+        )
+        indexes = []
+
+        # execute_query currently doesn't support parameterized args in this adapter layer; fallback to format
+        try:
+            q = f"SELECT INDEX_NAME, NON_UNIQUE, GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns FROM information_schema.statistics WHERE TABLE_SCHEMA = '{schema}' AND TABLE_NAME = '{table}' GROUP BY INDEX_NAME, NON_UNIQUE"
+            result = await self.execute_query(q)
+        except Exception:
+            result = await self.execute_query(q)
+
+        if result.result_type == QueryResultType.RESULTSET and result.data:
+            for row in result.data:
+                name = (
+                    row.get("INDEX_NAME")
+                    or row.get("Key_name")
+                    or list(row.values())[0]
+                )
+                non_unique = row.get("NON_UNIQUE")
+                cols_val = row.get("columns") or row.get(
+                    "GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)"
+                )
+                cols = []
+                if cols_val:
+                    cols = [c.strip() for c in cols_val.split(",") if c.strip()]
+                indexes.append(
+                    DatabaseObject(
+                        name=name,
+                        object_type="index",
+                        schema=schema,
+                        parent=table,
+                        extra_info={
+                            "columns": cols,
+                            "unique": (non_unique == 0 or non_unique == "0"),
+                        },
+                    )
+                )
+
+        return indexes
 
     def test_connection_sync(self) -> tuple[bool, str]:
         """Test MySQL connection synchronously"""
@@ -957,6 +1013,90 @@ class PostgreSQLAdapter(DatabaseAdapter):
 
         return columns
 
+    async def get_indexes(self, schema: str, table: str) -> List[DatabaseObject]:
+        """Get indexes for PostgreSQL table (using pg_indexes)"""
+        # Accept schema as 'database.schema' or 'schema'
+        if "." in schema:
+            database, schema_name = schema.split(".", 1)
+        else:
+            database = None
+            schema_name = schema
+
+        query = """
+            SELECT indexname AS index_name, indexdef
+            FROM pg_indexes
+            WHERE schemaname = %s AND tablename = %s
+            ORDER BY indexname
+        """
+
+        try:
+            temp_conn = None
+            rows = []
+            try:
+                if database:
+                    connect_params = {
+                        "host": self.profile.host,
+                        "port": self.profile.port,
+                        "user": self.profile.username,
+                        "password": self.profile.password,
+                        "database": database,
+                        "connect_timeout": 10,
+                    }
+                    if self.ssh_tunnel and hasattr(self.ssh_tunnel, "local_port"):
+                        connect_params["host"] = "localhost"
+                        connect_params["port"] = self.ssh_tunnel.local_port
+
+                    temp_conn = psycopg2.connect(**connect_params)
+                    with temp_conn.cursor(
+                        cursor_factory=psycopg2.extras.RealDictCursor
+                    ) as cursor:
+                        cursor.execute(query, (schema_name, table))
+                        rows = [dict(r) for r in cursor.fetchall()]
+                else:
+                    with self.connection.cursor(
+                        cursor_factory=psycopg2.extras.RealDictCursor
+                    ) as cursor:
+                        cursor.execute(query, (schema_name, table))
+                        rows = [dict(r) for r in cursor.fetchall()]
+            finally:
+                if temp_conn:
+                    try:
+                        temp_conn.close()
+                    except Exception:
+                        pass
+
+            indexes: List[DatabaseObject] = []
+            for r in rows:
+                name = r.get("index_name")
+                indexdef = r.get("indexdef", "")
+                cols = []
+                try:
+                    start = indexdef.index("(") + 1
+                    end = indexdef.index(")", start)
+                    cols = [
+                        c.strip().strip('"') for c in indexdef[start:end].split(",")
+                    ]
+                except Exception:
+                    cols = []
+
+                unique = "UNIQUE" in indexdef.upper()
+
+                indexes.append(
+                    DatabaseObject(
+                        name=name,
+                        object_type="index",
+                        schema=schema_name,
+                        parent=table,
+                        extra_info={"columns": cols, "unique": unique},
+                    )
+                )
+
+            return indexes
+
+        except Exception as e:
+            logger.error(f"PostgreSQL get_indexes error for {schema}.{table}: {e}")
+            return []
+
     def test_connection_sync(self) -> tuple[bool, str]:
         """Test PostgreSQL connection synchronously"""
         try:
@@ -1018,6 +1158,10 @@ class DatabaseConnection:
     async def execute_query(self, sql: str, fetch_results: bool = True) -> QueryResult:
         """Execute SQL query and return results"""
         return await self.adapter.execute_query(sql, fetch_results)
+
+    async def get_indexes(self, schema: str, table: str) -> List[DatabaseObject]:
+        """Get indexes for a table via the adapter"""
+        return await self.adapter.get_indexes(schema, table)
 
     async def get_databases(self) -> List[DatabaseObject]:
         """Get list of databases/schemas"""
