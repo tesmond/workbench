@@ -558,34 +558,13 @@ class DatabaseBrowser(QDockWidget):
             schema_item = DatabaseTreeItem(db_item)
             schema_item.set_database_object(schema, db_item.connection_name)
 
-            # Add folder structure for tables within schema
-            # For PostgreSQL, store database.schema format to provide context
-            schema_context = f"{database}.{schema.name}"
-            tables_folder = DatabaseTreeItem(schema_item)
-            tables_folder.set_folder(
-                "Tables", "tables", db_item.connection_name, schema_context
+            # Set child indicator to show expand arrow even without children
+            schema_item.setChildIndicatorPolicy(
+                QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator
             )
 
-            views_folder = DatabaseTreeItem(schema_item)
-            views_folder.set_folder(
-                "Views", "views", db_item.connection_name, schema_context
-            )
-
-            procedures_folder = DatabaseTreeItem(schema_item)
-            procedures_folder.set_folder(
-                "Stored Procedures",
-                "procedures",
-                db_item.connection_name,
-                schema_context,
-            )
-
-            functions_folder = DatabaseTreeItem(schema_item)
-            functions_folder.set_folder(
-                "Functions", "functions", db_item.connection_name, schema_context
-            )
-
-            # Mark schema as loaded since it has all its folder children
-            schema_item.loaded = True
+            # Mark schema as not loaded, will load tables when expanded
+            schema_item.loaded = False
 
         db_item.loaded = True
         db_item.setExpanded(True)
@@ -614,6 +593,26 @@ class DatabaseBrowser(QDockWidget):
 
         tables_folder.loaded = True
 
+    def on_tables_loaded_for_schema(
+        self, schema_item: DatabaseTreeItem, schema: str, tables: List[DatabaseObject]
+    ):
+        """Handle tables loaded directly for a schema"""
+        schema_item.takeChildren()
+
+        for table in tables:
+            table_item = DatabaseTreeItem(schema_item)
+            table_item.set_database_object(table, schema_item.connection_name)
+
+            # Set schema_name for the table
+            table_item.schema_name = schema
+
+            # Add columns placeholder
+            columns_item = DatabaseTreeItem(table_item)
+            columns_item.setText(0, "Columns")
+
+        schema_item.loaded = True
+        schema_item.setExpanded(True)
+
     def on_columns_loaded(self, schema: str, table: str, columns: List[DatabaseObject]):
         """Handle columns loaded for a table"""
         # Find the table item
@@ -639,6 +638,7 @@ class DatabaseBrowser(QDockWidget):
                 col_item.setText(0, f"📝 {detail_text}")
 
         table_item.loaded = True
+        table_item.setExpanded(True)
 
     def on_load_error(self, item: DatabaseTreeItem, error: str):
         """Handle loading error"""
@@ -723,19 +723,25 @@ class DatabaseBrowser(QDockWidget):
         return None
 
     def find_table_item(self, schema: str, table: str) -> Optional[DatabaseTreeItem]:
-        """Find a table item"""
-        tables_folder = self.find_folder_item("tables", schema)
-        if not tables_folder:
+        """Find a table item by schema and table name"""
+
+        def search_tree(item: QTreeWidgetItem) -> Optional[DatabaseTreeItem]:
+            if isinstance(item, DatabaseTreeItem):
+                if (
+                    item.object_type == DatabaseObjectType.TABLE
+                    and item.schema_name == schema
+                    and item.object_name == table
+                ):
+                    return item
+            for i in range(item.childCount()):
+                child = item.child(i)
+                if child:
+                    result = search_tree(child)
+                    if result:
+                        return result
             return None
 
-        for i in range(tables_folder.childCount()):
-            table_item = tables_folder.child(i)
-            if (
-                isinstance(table_item, DatabaseTreeItem)
-                and table_item.object_name == table
-            ):
-                return table_item
-        return None
+        return search_tree(self.tree.invisibleRootItem())
 
     def on_item_expanded(self, item: QTreeWidgetItem):
         """Handle item expansion"""
@@ -767,6 +773,26 @@ class DatabaseBrowser(QDockWidget):
                             # This is a database under a PostgreSQL connection
                             self.load_database_schemas(item)
                             return
+
+            elif item.object_type == DatabaseObjectType.SCHEMA and item.needs_loading():
+                # Load tables for the schema
+                parent = item.parent()
+                parent_name = (
+                    parent.object_name if isinstance(parent, DatabaseTreeItem) else ""
+                )
+                schema_context = item.schema_name or f"{parent_name}.{item.object_name}"
+                worker = DatabaseBrowserWorker(
+                    item.connection_name, "load_tables", schema=schema_context
+                )
+                worker.signals.tables_loaded.connect(
+                    lambda schema, tables: self.on_tables_loaded_for_schema(
+                        item, schema, tables
+                    )
+                )
+                worker.signals.error.connect(
+                    lambda error: self.on_load_error(item, error)
+                )
+                self.thread_pool.start(worker)
 
             elif item.object_type == DatabaseObjectType.FOLDER:
                 folder_type = item.extra_data.get("folder_type")
@@ -802,6 +828,9 @@ class DatabaseBrowser(QDockWidget):
 
     def on_item_double_clicked(self, item: QTreeWidgetItem, column: int):
         """Handle item double-click"""
+        print(
+            f"Double-clicked on item: {item.text(0)} {item.object_type if isinstance(item, DatabaseTreeItem) else 'N/A'}"
+        )
         if isinstance(item, DatabaseTreeItem):
             # Special handling for connections: connect if not already connected
             if item.object_type == DatabaseObjectType.CONNECTION:
@@ -812,22 +841,49 @@ class DatabaseBrowser(QDockWidget):
                     else:
                         # If already connected, just expand
                         item.setExpanded(not item.isExpanded())
-            # For schemas and folders, just expand/collapse them
+            # For schemas and folders, expand them (don't toggle, as double-click should open)
             elif item.object_type in (
                 DatabaseObjectType.SCHEMA,
                 DatabaseObjectType.FOLDER,
             ):
-                # If schema has no children but is marked loaded (edge case), build its folder skeleton
-                if (
-                    item.object_type == DatabaseObjectType.SCHEMA
-                    and item.childCount() == 0
-                    and item.loaded
-                ):
-                    # Build default folder structure (fallback)
-                    self._ensure_schema_folder_structure(item)
-
-                # Toggle expansion; expansion signal will handle lazy loading when needed
-                item.setExpanded(not item.isExpanded())
+                if item.object_type == DatabaseObjectType.SCHEMA:
+                    if item.needs_loading():
+                        parent = item.parent()
+                        if (
+                            isinstance(parent, DatabaseTreeItem)
+                            and parent.object_type == DatabaseObjectType.CONNECTION
+                        ):
+                            # This is a database under connection, just expand to trigger schema loading
+                            item.setExpanded(True)
+                        else:
+                            # This is a schema under database, load tables
+                            parent_name = (
+                                parent.object_name
+                                if isinstance(parent, DatabaseTreeItem)
+                                else ""
+                            )
+                            schema_context = (
+                                item.schema_name or f"{parent_name}.{item.object_name}"
+                            )
+                            worker = DatabaseBrowserWorker(
+                                item.connection_name,
+                                "load_tables",
+                                schema=schema_context,
+                            )
+                            worker.signals.tables_loaded.connect(
+                                lambda schema, tables: self.on_tables_loaded_for_schema(
+                                    item, schema, tables
+                                )
+                            )
+                            worker.signals.error.connect(
+                                lambda error: self.on_load_error(item, error)
+                            )
+                            self.thread_pool.start(worker)
+                    else:
+                        item.setExpanded(True)
+                else:
+                    # For folders, just expand
+                    item.setExpanded(True)
             else:
                 # For tables and other objects, emit signal for query generation
                 self.object_double_clicked.emit(item)

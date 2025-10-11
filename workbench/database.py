@@ -817,19 +817,70 @@ class PostgreSQLAdapter(DatabaseAdapter):
         if not self.connection or not self.is_connected:
             return []
 
+        # Support schema argument in the form 'database.schema' so callers can pass
+        # a schema context that includes the database (used elsewhere in the UI).
+        if "." in schema:
+            database, schema_name = schema.split(".", 1)
+        else:
+            database = None
+            schema_name = schema
+
         try:
             query = """
                 SELECT column_name, data_type, is_nullable, column_default
-                FROM information_schema.columns 
+                FROM information_schema.columns
                 WHERE table_schema = %s AND table_name = %s
                 ORDER BY ordinal_position
             """
 
-            with self.connection.cursor(
-                cursor_factory=psycopg2.extras.RealDictCursor
-            ) as cursor:
-                cursor.execute(query, (schema, table))
-                rows = [dict(row) for row in cursor.fetchall()]
+            # If a database context was provided (database.schema), open a temporary
+            # connection to that database to query its information_schema.
+            temp_conn = None
+            rows = []
+            try:
+                logger.debug(
+                    "PostgreSQL get_table_columns params: database=%s, schema=%s, table=%s",
+                    database,
+                    schema_name,
+                    table,
+                )
+
+                if database:
+                    connect_params = {
+                        "host": self.profile.host,
+                        "port": self.profile.port,
+                        "user": self.profile.username,
+                        "password": self.profile.password,
+                        "database": database,
+                        "connect_timeout": 10,
+                    }
+                    if self.ssh_tunnel and hasattr(self.ssh_tunnel, "local_port"):
+                        connect_params["host"] = "localhost"
+                        connect_params["port"] = self.ssh_tunnel.local_port
+
+                    logger.debug(
+                        "PostgreSQL connecting temporary to database: %s", database
+                    )
+                    temp_conn = psycopg2.connect(**connect_params)
+                    with temp_conn.cursor(
+                        cursor_factory=psycopg2.extras.RealDictCursor
+                    ) as cursor:
+                        cursor.execute(query, (schema_name, table))
+                        rows = [dict(row) for row in cursor.fetchall()]
+                else:
+                    with self.connection.cursor(
+                        cursor_factory=psycopg2.extras.RealDictCursor
+                    ) as cursor:
+                        cursor.execute(query, (schema_name, table))
+                        rows = [dict(row) for row in cursor.fetchall()]
+            finally:
+                if temp_conn:
+                    try:
+                        temp_conn.close()
+                    except Exception:
+                        pass
+
+            logger.debug("PostgreSQL information_schema.columns rows: %s", rows)
 
             columns = []
             for row in rows:
@@ -837,7 +888,7 @@ class PostgreSQLAdapter(DatabaseAdapter):
                     DatabaseObject(
                         name=row.get("column_name", ""),
                         object_type="column",
-                        schema=schema,
+                        schema=schema_name,
                         parent=table,
                         extra_info={
                             "data_type": row.get("data_type", ""),
@@ -847,8 +898,24 @@ class PostgreSQLAdapter(DatabaseAdapter):
                     )
                 )
 
+            if not columns:
+                # Fallback: try the older method which executes a raw query via the
+                # connection adapter. This can help in environments where information_schema
+                # access is different or the connection context is unexpected.
+                logger.debug(
+                    "PostgreSQL: no columns returned from information_schema, trying old method for %s.%s",
+                    schema_name,
+                    table,
+                )
+                try:
+                    columns = await self.get_table_columns_old_method(
+                        schema_name, table
+                    )
+                except Exception as e:
+                    logger.debug("Fallback get_table_columns_old_method failed: %s", e)
+
             logger.info(
-                f"PostgreSQL: Found {len(columns)} columns in table '{schema}.{table}'"
+                f"PostgreSQL: Found {len(columns)} columns in table '{schema_name}.{table}'"
             )
             return columns
 
