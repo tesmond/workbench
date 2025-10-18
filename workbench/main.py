@@ -9,11 +9,12 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import Qt, QTimer, QtMsgType, qInstallMessageHandler
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette, QPixmap
+from PyQt6.QtCore import QRectF, Qt, QTimer, QtMsgType, qInstallMessageHandler
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import QApplication, QMessageBox, QSplashScreen
 
 from .config import settings
+from .credentials import CredentialManager
 from .gui import MainWindow
 
 
@@ -207,29 +208,90 @@ class Application(QApplication):
     def setup_application_icon(self):
         """Setup application icon"""
         try:
-            # Get path to icon.png in project root
-            icon_path = Path(__file__).parent / "icons/icon.png"
+            # Use the new database SVG icon
+            icon_path = Path(__file__).parent / "resources" / "database_icon.svg"
             if icon_path.exists():
-                icon = QIcon(str(icon_path))
-                self.setWindowIcon(icon)
-                logging.info(f"Application icon loaded from: {icon_path}")
+                # Load SVG icon and render to different sizes for proper icon display
+                from PyQt6.QtSvg import QSvgRenderer
+
+                renderer = QSvgRenderer(str(icon_path))
+                if renderer.isValid():
+                    icon = QIcon()
+
+                    # Render icon at multiple sizes for different contexts
+                    sizes = [16, 24, 32, 48, 64, 128, 256]
+                    for size in sizes:
+                        pixmap = QPixmap(size, size)
+                        pixmap.fill(Qt.GlobalColor.transparent)
+
+                        painter = QPainter(pixmap)
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+                        # Render SVG to pixmap
+                        renderer.render(painter)
+                        painter.end()
+
+                        icon.addPixmap(pixmap)
+
+                    self.setWindowIcon(icon)
+                    logging.info(f"Database application icon loaded from: {icon_path}")
+                else:
+                    logging.warning(f"Invalid SVG icon at: {icon_path}")
             else:
-                logging.warning(f"Icon file not found at: {icon_path}")
+                logging.warning(f"Database icon not found at: {icon_path}")
         except Exception as e:
             logging.error(f"Failed to load application icon: {e}")
 
     def show_splash_screen(self):
         """Show application splash screen"""
-        # Create a simple splash screen
+        # Create splash screen with database icon
         splash_pixmap = QPixmap(400, 200)
         splash_pixmap.fill(QColor(42, 130, 218))
+
+        # Load and draw the database icon
+        try:
+            icon_path = Path(__file__).parent / "resources" / "database_icon.svg"
+            if icon_path.exists():
+                # Load SVG icon
+                from PyQt6.QtSvg import QSvgRenderer
+
+                renderer = QSvgRenderer(str(icon_path))
+                if renderer.isValid():
+                    # Create a painter to draw on the pixmap
+                    from PyQt6.QtGui import QPainter
+
+                    painter = QPainter(splash_pixmap)
+                    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+                    # Calculate icon size and position (centered, taking up most of the height)
+                    icon_size = min(
+                        150, splash_pixmap.height() - 60
+                    )  # Leave space for text
+                    icon_rect = QRectF(
+                        (splash_pixmap.width() - icon_size) // 2,
+                        20,
+                        icon_size,
+                        icon_size,
+                    )
+
+                    # Draw the SVG icon
+                    renderer.render(painter, icon_rect)
+                    painter.end()
+                    logging.info(f"Database icon loaded for splash screen: {icon_path}")
+                else:
+                    logging.warning(f"Invalid SVG icon at: {icon_path}")
+            else:
+                logging.warning(f"Database icon not found at: {icon_path}")
+        except Exception as e:
+            logging.error(f"Failed to load database icon for splash screen: {e}")
 
         self.splash = QSplashScreen(splash_pixmap)
         self.splash.setWindowFlags(
             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.SplashScreen
         )
 
-        # Add text to splash screen
+        # Add text to splash screen (positioned below the icon)
         self.splash.showMessage(
             """
 SQL Workbench
@@ -293,6 +355,9 @@ Loading...
     def on_about_to_quit(self):
         """Handle application quit"""
         logging.info("Application shutting down...")
+
+        # Clear temporary passwords from memory
+        CredentialManager.clear_temporary_passwords()
 
         # Save settings
         if self.main_window:

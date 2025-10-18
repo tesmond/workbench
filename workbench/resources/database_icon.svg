@@ -1,0 +1,62 @@
+<svg width="256" height="256" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+  <!-- Background gradient -->
+  <defs>
+    <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#667eea;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#764ba2;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="dbGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4facfe;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#00f2fe;stop-opacity:1" />
+    </linearGradient>
+    <radialGradient id="glowGradient" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" style="stop-color:#ffffff;stop-opacity:0.3" />
+      <stop offset="100%" style="stop-color:#ffffff;stop-opacity:0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Background circle -->
+  <circle cx="128" cy="128" r="120" fill="url(#bgGradient)" stroke="#ffffff" stroke-width="4"/>
+
+  <!-- Database cylinders -->
+  <!-- Top cylinder -->
+  <ellipse cx="128" cy="80" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <rect x="68" y="80" width="120" height="25" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <ellipse cx="128" cy="105" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- Middle cylinder -->
+  <ellipse cx="128" cy="120" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <rect x="68" y="120" width="120" height="25" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <ellipse cx="128" cy="145" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- Bottom cylinder -->
+  <ellipse cx="128" cy="160" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <rect x="68" y="160" width="120" height="25" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+  <ellipse cx="128" cy="185" rx="60" ry="15" fill="url(#dbGradient)" stroke="#ffffff" stroke-width="2"/>
+
+  <!-- Database lines (representing data) -->
+  <line x1="80" y1="85" x2="176" y2="85" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+  <line x1="80" y1="95" x2="176" y2="95" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+  <line x1="80" y1="125" x2="176" y2="125" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+  <line x1="80" y1="135" x2="176" y2="135" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+  <line x1="80" y1="165" x2="176" y2="165" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+  <line x1="80" y1="175" x2="176" y2="175" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
+
+  <!-- Connection lines (representing network/database connections) -->
+  <path d="M 50 110 Q 70 100 90 110" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.8"/>
+  <path d="M 166 110 Q 186 100 206 110" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.8"/>
+  <path d="M 50 150 Q 70 140 90 150" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.8"/>
+  <path d="M 166 150 Q 186 140 206 150" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.8"/>
+
+  <!-- Connection dots -->
+  <circle cx="50" cy="110" r="4" fill="#ffffff" opacity="0.9"/>
+  <circle cx="206" cy="110" r="4" fill="#ffffff" opacity="0.9"/>
+  <circle cx="50" cy="150" r="4" fill="#ffffff" opacity="0.9"/>
+  <circle cx="206" cy="150" r="4" fill="#ffffff" opacity="0.9"/>
+
+  <!-- Central glow effect -->
+  <circle cx="128" cy="128" r="80" fill="url(#glowGradient)"/>
+
+  <!-- SQL text -->
+  <text x="128" y="230" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="bold">SQL</text>
+</svg>

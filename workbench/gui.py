@@ -104,6 +104,11 @@ class ConnectionDialog(QDialog):
         self.password_edit = QLineEdit()
         self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
 
+        self.save_password_checkbox = QCheckBox("Save password")
+        self.save_password_checkbox.setToolTip(
+            "If checked, password will be stored securely in the OS credential store.\nIf unchecked, password will be stored temporarily in memory only."
+        )
+
         self.default_schema_edit = QLineEdit()
         self.ssl_checkbox = QCheckBox("Use SSL")
 
@@ -113,8 +118,9 @@ class ConnectionDialog(QDialog):
         basic_layout.addRow("Port:", self.port_spin)
         basic_layout.addRow("Username:", self.username_edit)
         basic_layout.addRow("Password:", self.password_edit)
+        basic_layout.addRow("Save Password:", self.save_password_checkbox)
         basic_layout.addRow("Default Schema:", self.default_schema_edit)
-        basic_layout.addRow("", self.ssl_checkbox)
+        basic_layout.addRow("Use SSL:", self.ssl_checkbox)
 
         layout.addWidget(basic_group)
 
@@ -191,7 +197,8 @@ class ConnectionDialog(QDialog):
         self.host_edit.setText(self.connection_profile.host)
         self.port_spin.setValue(self.connection_profile.port)
         self.username_edit.setText(self.connection_profile.username)
-        self.password_edit.setText(self.connection_profile.password)
+        # Password is loaded from credential store when needed
+        self.save_password_checkbox.setChecked(self.connection_profile.save_password)
         self.default_schema_edit.setText(self.connection_profile.default_schema)
         self.ssl_checkbox.setChecked(self.connection_profile.use_ssl)
 
@@ -215,9 +222,9 @@ class ConnectionDialog(QDialog):
             host=self.host_edit.text(),
             port=self.port_spin.value(),
             username=self.username_edit.text(),
-            password=self.password_edit.text(),
             default_schema=self.default_schema_edit.text(),
             use_ssl=self.ssl_checkbox.isChecked(),
+            save_password=self.save_password_checkbox.isChecked(),
             ssh_hostname=self.ssh_hostname_edit.text() or None,
             ssh_port=self.ssh_port_spin.value()
             if self.ssh_hostname_edit.text()
@@ -227,6 +234,10 @@ class ConnectionDialog(QDialog):
             if self.ssh_key_edit.text()
             else None,
         )
+
+    def get_password(self) -> str:
+        """Get the password from the form"""
+        return self.password_edit.text()
 
     def test_connection(self):
         """Test the database connection"""
@@ -416,11 +427,41 @@ class MainWindow(QMainWindow):
     def setup_window_icon(self):
         """Setup window icon"""
         try:
-            # Get path to icon.png in project root
-            icon_path = Path(__file__) / "icon/icon.png"
+            # Use the database SVG icon
+            icon_path = Path(__file__).parent / "resources" / "database_icon.svg"
             if icon_path.exists():
-                icon = QIcon(str(icon_path))
-                self.setWindowIcon(icon)
+                # Load SVG icon and render to different sizes
+                from PyQt6.QtGui import QPainter, QPixmap
+                from PyQt6.QtSvg import QSvgRenderer
+
+                renderer = QSvgRenderer(str(icon_path))
+                if renderer.isValid():
+                    icon = QIcon()
+
+                    # Render icon at multiple sizes for different contexts
+                    sizes = [16, 24, 32, 48, 64]
+                    for size in sizes:
+                        pixmap = QPixmap(size, size)
+                        pixmap.fill(Qt.GlobalColor.transparent)
+
+                        painter = QPainter(pixmap)
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+                        # Render SVG to pixmap
+                        renderer.render(painter)
+                        painter.end()
+
+                        icon.addPixmap(pixmap)
+
+                    self.setWindowIcon(icon)
+                else:
+                    # Fallback: try to get icon from application
+                    app = QApplication.instance()
+                    if app and hasattr(app, "windowIcon"):
+                        app_icon = app.windowIcon()
+                        if not app_icon.isNull():
+                            self.setWindowIcon(app_icon)
             else:
                 # Fallback: try to get icon from application
                 app = QApplication.instance()
@@ -519,80 +560,6 @@ class MainWindow(QMainWindow):
 
         # Settings menu
         settings_menu = menubar.addMenu("Settings")
-
-        # Theme submenu
-        theme_menu = settings_menu.addMenu("Theme")
-
-        themes = [
-            ("System", "system"),
-            ("Light", "light"),
-            ("Dark", "dark"),
-            ("Material (Dark)", "material"),
-            ("Material (Light)", "material_light"),
-        ]
-
-        for label, theme_key in themes:
-            action = QAction(label, self)
-            action.setCheckable(True)
-            action.triggered.connect(
-                lambda checked, t=theme_key: self.on_theme_selected(t)
-            )
-            theme_menu.addAction(action)
-
-        # Keep a reference to theme menu for updating checked state
-        self._theme_menu = theme_menu
-
-        # Initialize checked state based on settings
-        try:
-            current = settings.ui.theme
-            for action in self._theme_menu.actions():
-                # action text maps to theme keys in the same order
-                label = action.text()
-                key_map = {
-                    "System": "system",
-                    "Light": "light",
-                    "Dark": "dark",
-                    "Material (Dark)": "material",
-                    "Material (Light)": "material_light",
-                }
-                theme_key = key_map.get(label)
-                action.setChecked(theme_key == current)
-        except Exception:
-            pass
-
-    def on_theme_selected(self, theme_key: str):
-        """Handle theme selection from menu"""
-        # Uncheck all, then check the selected
-        for action in self._theme_menu.actions():
-            action.setChecked(False)
-        # Mark the selected one
-        for action in self._theme_menu.actions():
-            if action.text() == "System" and theme_key == "system":
-                action.setChecked(True)
-            if action.text() == "Light" and theme_key == "light":
-                action.setChecked(True)
-            if action.text() == "Dark" and theme_key == "dark":
-                action.setChecked(True)
-            if action.text() == "Material (Dark)" and theme_key == "material":
-                action.setChecked(True)
-            if action.text() == "Material (Light)" and theme_key == "material_light":
-                action.setChecked(True)
-
-        # Apply theme via Application instance
-        app = QApplication.instance()
-        try:
-            if hasattr(app, "apply_theme"):
-                app.apply_theme(theme_key)
-            else:
-                # Fallback: update settings and prompt restart
-                settings.ui.theme = theme_key
-                QMessageBox.information(
-                    self,
-                    "Theme Changed",
-                    "Theme selection will take effect after restart.",
-                )
-        except Exception as e:
-            QMessageBox.warning(self, "Theme Error", f"Failed to apply theme: {e}")
 
         # Query menu
         query_menu = menubar.addMenu("Query")
@@ -776,9 +743,10 @@ SELECT * FROM "{schema_name}"."{item.object_name}" LIMIT 1000;'''
         dialog = ConnectionDialog(self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             profile = dialog.get_connection_profile()
+            password = dialog.get_password()
 
-            # Save connection profile
-            settings.add_connection(profile)
+            # Save connection profile and password
+            settings.add_connection(profile, password)
 
             # Create connection
             connection = connection_manager.add_connection(profile.name, profile)

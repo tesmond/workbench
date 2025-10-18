@@ -10,6 +10,8 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .credentials import CredentialManager
+
 
 class DatabaseType(str, Enum):
     """Supported database types"""
@@ -26,13 +28,21 @@ class ConnectionProfile(BaseModel):
     host: str = "localhost"
     port: int = 3306
     username: str = ""
-    password: str = ""  # Will be encrypted in real implementation
     default_schema: str = ""
     use_ssl: bool = False
     ssh_hostname: Optional[str] = None
     ssh_port: Optional[int] = 22
     ssh_username: Optional[str] = None
     ssh_key_file: Optional[Path] = None
+    save_password: bool = False
+
+    @property
+    def password(self) -> Optional[str]:
+        """Get password from credential store or temporary storage"""
+        if self.save_password:
+            return CredentialManager.get_password(self.name, self.username)
+        else:
+            return CredentialManager.get_temporary_password(self.name, self.username)
 
 
 class EditorSettings(BaseModel):
@@ -51,7 +61,7 @@ class EditorSettings(BaseModel):
 class UISettings(BaseModel):
     """User interface settings"""
 
-    theme: str = "material_light"  # system, light, dark, material, material_light
+    theme: str = "material"  # system, light, dark, material, material_light
     window_geometry: Optional[Dict] = None
     splitter_states: Optional[Dict] = None
     recent_files: List[Path] = Field(default_factory=list)
@@ -97,9 +107,16 @@ class ApplicationSettings(BaseSettings):
         self.config_dir.mkdir(parents=True, exist_ok=True)
 
     def save_connections(self):
-        """Save connection profiles to file"""
+        """Save connection profiles to file (without passwords)"""
         try:
-            connections_data = [conn.model_dump() for conn in self.connections]
+            # Create connection data without passwords
+            connections_data = []
+            for conn in self.connections:
+                conn_dict = conn.model_dump()
+                # Remove password from saved data (it's in credential store)
+                conn_dict.pop("password", None)
+                connections_data.append(conn_dict)
+
             with open(self.connections_file, "w") as f:
                 json.dump(connections_data, f, indent=2, default=str)
         except Exception as e:
@@ -121,27 +138,80 @@ class ApplicationSettings(BaseSettings):
             print(f"Error loading connections: {e}")
             self.connections = []
 
-    def add_connection(self, connection: ConnectionProfile):
+    def add_connection(
+        self, connection: ConnectionProfile, password: Optional[str] = None
+    ):
         """Add a new connection profile"""
         self.connections.append(connection)
         self.save_connections()
 
-    def update_connection(self, connection: ConnectionProfile):
+        # Store password based on save_password flag
+        if password:
+            if connection.save_password:
+                CredentialManager.store_password(
+                    connection.name, connection.username, password
+                )
+            else:
+                CredentialManager.store_temporary_password(
+                    connection.name, connection.username, password
+                )
+
+    def update_connection(
+        self, connection: ConnectionProfile, password: Optional[str] = None
+    ):
         """Update an existing connection profile"""
         for i, conn in enumerate(self.connections):
             if conn.name == connection.name:
+                old_save_password = conn.save_password
                 self.connections[i] = connection
                 self.save_connections()
+
+                # Handle password storage based on save_password flag
+                if password is not None:
+                    if connection.save_password:
+                        # Store permanently
+                        CredentialManager.store_password(
+                            connection.name, connection.username, password
+                        )
+                    else:
+                        # Store temporarily and remove from permanent storage
+                        CredentialManager.store_temporary_password(
+                            connection.name, connection.username, password
+                        )
+                        if old_save_password:
+                            # Was previously saved permanently, remove from credential store
+                            CredentialManager.delete_password(
+                                connection.name, connection.username
+                            )
+                elif old_save_password and not connection.save_password:
+                    # Changed from save to not save, remove from credential store
+                    CredentialManager.delete_password(
+                        connection.name, connection.username
+                    )
                 return
         # If not found, add it
-        self.add_connection(connection)
+        self.add_connection(connection, password)
 
     def remove_connection(self, connection_name: str):
         """Remove a connection profile by name"""
+        # Find the connection to get username for credential cleanup
+        conn_to_remove = None
+        for conn in self.connections:
+            if conn.name == connection_name:
+                conn_to_remove = conn
+                break
+
+        # Remove from list
         self.connections = [
             conn for conn in self.connections if conn.name != connection_name
         ]
         self.save_connections()
+
+        # Delete password from credential store
+        if conn_to_remove:
+            CredentialManager.delete_password(
+                conn_to_remove.name, conn_to_remove.username
+            )
 
     def get_connection(self, name: str) -> Optional[ConnectionProfile]:
         """Get connection profile by name"""

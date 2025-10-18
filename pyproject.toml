@@ -49,6 +49,7 @@ dependencies = [
     "paramiko",
     "PyYAML",
     "rich",
+    "keyring",
 ]
 
 [project.optional-dependencies]

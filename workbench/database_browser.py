@@ -325,6 +325,7 @@ class DatabaseBrowser(QDockWidget):
 
     object_selected = pyqtSignal(DatabaseTreeItem)
     object_double_clicked = pyqtSignal(DatabaseTreeItem)
+    sql_query_requested = pyqtSignal(str, str)  # connection_name, schema_name
 
     def __init__(self, parent=None):
         super().__init__("Database Browser", parent)
@@ -883,54 +884,245 @@ class DatabaseBrowser(QDockWidget):
         if not isinstance(item, DatabaseTreeItem):
             return
 
-        if item.needs_loading():
-            if item.object_type == DatabaseObjectType.SCHEMA:
-                # For PostgreSQL databases, check if this is a database that needs schema loading
-                connection = (
-                    connection_manager.get_connection(item.connection_name)
-                    if item.connection_name
-                    else None
-                )
-                if (
-                    connection
-                    and hasattr(connection, "profile")
-                    and hasattr(connection.profile, "database_type")
-                ):
-                    from .config import DatabaseType
+        print(
+            f"on_item_expanded called: item={item.text(0)}, type={item.object_type}, needs_loading={item.needs_loading()}"
+        )
 
-                    if connection.profile.database_type == DatabaseType.POSTGRESQL:
-                        # Check if parent is a connection (meaning this is a database, not a schema)
-                        parent = item.parent()
-                        if (
-                            isinstance(parent, DatabaseTreeItem)
-                            and parent.object_type == DatabaseObjectType.CONNECTION
-                        ):
+        if item.needs_loading():
+            # Check if this is a database item (SCHEMA with CONNECTION as parent)
+            if item.object_type == DatabaseObjectType.SCHEMA:
+                parent = item.parent()
+                is_database = (
+                    isinstance(parent, DatabaseTreeItem)
+                    and parent.object_type == DatabaseObjectType.CONNECTION
+                )
+
+                if is_database:
+                    # This is a database under a PostgreSQL connection - load its schemas
+                    connection = (
+                        connection_manager.get_connection(item.connection_name)
+                        if item.connection_name
+                        else None
+                    )
+                    if (
+                        connection
+                        and hasattr(connection, "profile")
+                        and hasattr(connection.profile, "database_type")
+                    ):
+                        from .config import DatabaseType
+
+                        if connection.profile.database_type == DatabaseType.POSTGRESQL:
                             # This is a database under a PostgreSQL connection
                             self.load_database_schemas(item)
                             return
-
-            elif item.object_type == DatabaseObjectType.SCHEMA and item.needs_loading():
-                # Load tables for the schema
-                parent = item.parent()
-                parent_name = (
-                    parent.object_name if isinstance(parent, DatabaseTreeItem) else ""
-                )
-                schema_context = item.schema_name or f"{parent_name}.{item.object_name}"
-                if not item.connection_name:
-                    return
-
-                worker = DatabaseBrowserWorker(
-                    item.connection_name, "load_tables", schema=schema_context
-                )
-                worker.signals.tables_loaded.connect(
-                    lambda schema, tables: self.on_tables_loaded_for_schema(
-                        item, schema, tables
+                elif not is_database:
+                    # This is a schema under a database - create the folder structure
+                    print("Schema needs loading, checking database type...")
+                    connection = (
+                        connection_manager.get_connection(item.connection_name)
+                        if item.connection_name
+                        else None
                     )
-                )
-                worker.signals.error.connect(
-                    lambda error: self.on_load_error(item, error)
-                )
-                self.thread_pool.start(worker)
+                    if (
+                        connection
+                        and hasattr(connection, "profile")
+                        and hasattr(connection.profile, "database_type")
+                    ):
+                        from .config import DatabaseType
+
+                        if connection.profile.database_type == DatabaseType.POSTGRESQL:
+                            print("Creating PostgreSQL folder structure...")
+                            # For PostgreSQL, create all schema object folders
+                            item.takeChildren()
+
+                            # Preserve the schema name context
+                            schema_context = item.schema_name or f"{item.object_name}"
+                            if not item.connection_name:
+                                return
+
+                            # Create the PostgreSQL object folders
+                            folder_definitions = [
+                                ("Casts", "casts"),
+                                ("Catalogs", "catalogs"),
+                                ("Event Triggers", "event_triggers"),
+                                ("Extensions", "extensions"),
+                                ("Foreign Data Wrappers", "foreign_data_wrappers"),
+                                ("Languages", "languages"),
+                                ("Publications", "publications"),
+                                ("Schemas", "schemas"),
+                                ("Subscriptions", "subscriptions"),
+                                ("Login/Group Roles", "roles"),
+                                ("Tablespaces", "tablespaces"),
+                            ]
+
+                            for label, folder_type in folder_definitions:
+                                folder_item = DatabaseTreeItem(item)
+                                folder_item.set_folder(
+                                    label,
+                                    folder_type,
+                                    item.connection_name,
+                                    schema_context,
+                                )
+
+                            # Nested objects for the schema itself
+                            schema_objects_item = DatabaseTreeItem(item)
+                            schema_objects_item.set_folder(
+                                "Aggregates",
+                                "aggregates",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            collations_item = DatabaseTreeItem(item)
+                            collations_item.set_folder(
+                                "Collations",
+                                "collations",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            domains_item = DatabaseTreeItem(item)
+                            domains_item.set_folder(
+                                "Domains",
+                                "domains",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            fts_config_item = DatabaseTreeItem(item)
+                            fts_config_item.set_folder(
+                                "FTS Configurations",
+                                "fts_configurations",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            fts_dict_item = DatabaseTreeItem(item)
+                            fts_dict_item.set_folder(
+                                "FTS Dictionaries",
+                                "fts_dictionaries",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            fts_parser_item = DatabaseTreeItem(item)
+                            fts_parser_item.set_folder(
+                                "FTS Parsers",
+                                "fts_parsers",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            fts_template_item = DatabaseTreeItem(item)
+                            fts_template_item.set_folder(
+                                "FTS Templates",
+                                "fts_templates",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            foreign_tables_item = DatabaseTreeItem(item)
+                            foreign_tables_item.set_folder(
+                                "Foreign Tables",
+                                "foreign_tables",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            functions_item = DatabaseTreeItem(item)
+                            functions_item.set_folder(
+                                "Functions",
+                                "functions",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            materialized_views_item = DatabaseTreeItem(item)
+                            materialized_views_item.set_folder(
+                                "Materialized Views",
+                                "materialized_views",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            operators_item = DatabaseTreeItem(item)
+                            operators_item.set_folder(
+                                "Operators",
+                                "operators",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            procedures_item = DatabaseTreeItem(item)
+                            procedures_item.set_folder(
+                                "Procedures",
+                                "procedures",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            sequences_item = DatabaseTreeItem(item)
+                            sequences_item.set_folder(
+                                "Sequences",
+                                "sequences",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            tables_item = DatabaseTreeItem(item)
+                            tables_item.set_folder(
+                                "Tables", "tables", item.connection_name, schema_context
+                            )
+
+                            trigger_functions_item = DatabaseTreeItem(item)
+                            trigger_functions_item.set_folder(
+                                "Trigger Functions",
+                                "trigger_functions",
+                                item.connection_name,
+                                schema_context,
+                            )
+
+                            types_item = DatabaseTreeItem(item)
+                            types_item.set_folder(
+                                "Types", "types", item.connection_name, schema_context
+                            )
+
+                            views_item = DatabaseTreeItem(item)
+                            views_item.set_folder(
+                                "Views", "views", item.connection_name, schema_context
+                            )
+
+                            item.loaded = True
+                            item.setExpanded(True)
+                            return
+                        else:
+                            # For MySQL or if not PostgreSQL, load tables directly
+                            parent = item.parent()
+                            parent_name = (
+                                parent.object_name
+                                if isinstance(parent, DatabaseTreeItem)
+                                else ""
+                            )
+                            schema_context = (
+                                item.schema_name or f"{parent_name}.{item.object_name}"
+                            )
+                            if not item.connection_name:
+                                return
+
+                            worker = DatabaseBrowserWorker(
+                                item.connection_name,
+                                "load_tables",
+                                schema=schema_context,
+                            )
+                            worker.signals.tables_loaded.connect(
+                                lambda schema, tables: self.on_tables_loaded_for_schema(
+                                    item, schema, tables
+                                )
+                            )
+                            worker.signals.error.connect(
+                                lambda error: self.on_load_error(item, error)
+                            )
+                            self.thread_pool.start(worker)
 
             elif item.object_type == DatabaseObjectType.FOLDER:
                 folder_type = item.extra_data.get("folder_type")
@@ -1019,40 +1211,15 @@ class DatabaseBrowser(QDockWidget):
                 DatabaseObjectType.FOLDER,
             ):
                 if item.object_type == DatabaseObjectType.SCHEMA:
-                    if item.needs_loading():
-                        parent = item.parent()
-                        if (
-                            isinstance(parent, DatabaseTreeItem)
-                            and parent.object_type == DatabaseObjectType.CONNECTION
-                        ):
-                            # This is a database under connection, just expand to trigger schema loading
-                            item.setExpanded(True)
-                        else:
-                            # This is a schema under database, load tables
-                            parent_name = (
-                                parent.object_name
-                                if isinstance(parent, DatabaseTreeItem)
-                                else ""
-                            )
-                            schema_context = (
-                                item.schema_name or f"{parent_name}.{item.object_name}"
-                            )
-                            worker = DatabaseBrowserWorker(
-                                item.connection_name,
-                                "load_tables",
-                                schema=schema_context,
-                            )
-                            worker.signals.tables_loaded.connect(
-                                lambda schema, tables: self.on_tables_loaded_for_schema(
-                                    item, schema, tables
-                                )
-                            )
-                            worker.signals.error.connect(
-                                lambda error: self.on_load_error(item, error)
-                            )
-                            self.thread_pool.start(worker)
-                    else:
-                        item.setExpanded(True)
+                    print(
+                        f"  Expanding schema: needs_loading={item.needs_loading()}, is_expanded={item.isExpanded()}"
+                    )
+                    # Just expand the schema, which will trigger on_item_expanded
+                    # to load the appropriate structure
+                    item.setExpanded(True)
+                    print(
+                        f"  After setExpanded(True): is_expanded={item.isExpanded()}, childCount={item.childCount()}"
+                    )
                 else:
                     # For folders, just expand
                     item.setExpanded(True)
@@ -1171,6 +1338,23 @@ class DatabaseBrowser(QDockWidget):
             refresh_action.triggered.connect(lambda: self.refresh_schema(item))
             menu.addAction(refresh_action)
 
+        elif item.object_type == DatabaseObjectType.FOLDER:
+            # Check if this is a Tables folder
+            folder_type = item.extra_data.get("folder_type")
+            if folder_type == "tables":
+                # Add "SQL Query" option for Tables folder
+                sql_query_action = QAction("SQL Query", menu)
+                sql_query_action.triggered.connect(
+                    lambda: self.open_sql_query_for_schema(item)
+                )
+                menu.addAction(sql_query_action)
+
+                menu.addSeparator()
+
+                refresh_action = QAction("Refresh", menu)
+                refresh_action.triggered.connect(lambda: self.refresh_folder(item))
+                menu.addAction(refresh_action)
+
         if menu.actions():
             menu.exec(self.tree.mapToGlobal(position))
 
@@ -1250,6 +1434,44 @@ class DatabaseBrowser(QDockWidget):
         schema_item.loaded = False
         if schema_item.isExpanded():
             self.on_item_expanded(schema_item)
+
+    def refresh_folder(self, folder_item: DatabaseTreeItem):
+        """Refresh folder contents"""
+        folder_item.takeChildren()
+        folder_item.loaded = False
+        if folder_item.isExpanded():
+            self.on_item_expanded(folder_item)
+
+    def open_sql_query_for_schema(self, tables_folder_item: DatabaseTreeItem):
+        """Open a new SQL query tab for the schema of the Tables folder"""
+        if not tables_folder_item.connection_name or not tables_folder_item.schema_name:
+            QMessageBox.warning(
+                self, "Error", "Could not determine schema context for query."
+            )
+            return
+
+        # Get the main window (should be parent or grandparent of this dock widget)
+        main_window = self.parent()
+        while main_window and not hasattr(main_window, "new_query_tab"):
+            main_window = (
+                main_window.parent() if hasattr(main_window, "parent") else None
+            )
+
+        if main_window and hasattr(main_window, "new_query_tab"):
+            # Create a new query tab with the connection and schema context
+            sql_editor = main_window.new_query_tab(tables_folder_item.connection_name)
+            # Add a comment with the schema context
+            schema_comment = f"-- Schema: {tables_folder_item.schema_name}\n\n"
+            if hasattr(sql_editor, "set_text"):
+                sql_editor.set_text(schema_comment)
+            elif hasattr(sql_editor, "setPlainText"):
+                sql_editor.setPlainText(schema_comment)
+        else:
+            QMessageBox.information(
+                self,
+                "SQL Query",
+                f"Open a new query tab (Ctrl+T) to query schema: {tables_folder_item.schema_name}",
+            )
 
     def edit_connection(self, connection_name: str):
         """Edit the selected connection profile"""

@@ -83,6 +83,34 @@ QScrollBar::handle:vertical {
   border-radius: 6px;
 }
 
+/* Checkboxes */
+QCheckBox {
+  color: #ECEFF1;
+  spacing: 5px;
+}
+
+QCheckBox::indicator {
+  width: 18px;
+  height: 18px;
+  border: 2px solid #455A64;
+  border-radius: 3px;
+  background: #37474F;
+}
+
+QCheckBox::indicator:checked {
+  background: #80CBC4;
+  border: 2px solid #26A69A;
+}
+
+QCheckBox::indicator:unchecked {
+  background: #37474F;
+  border: 2px solid #455A64;
+}
+
+QCheckBox::indicator:hover {
+  border: 2px solid #80CBC4;
+}
+
 /* Dialogs */
 QMessageBox {
   background: #263238;
