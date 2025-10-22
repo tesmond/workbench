@@ -4,7 +4,7 @@ Database connection and query execution engine.
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -53,6 +53,7 @@ class QueryResult:
     error_message: Optional[str] = None
     error_code: Optional[int] = None
     message: Optional[str] = None
+    primary_keys: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -295,8 +296,17 @@ class MySQLAdapter(DatabaseAdapter):
         """Disconnect synchronously"""
         asyncio.run(self.disconnect())
 
+    def extract_table_name(self, query: str) -> str:
+        """Extract table name from SQL query"""
+        import re
+
+        match = re.search(r"FROM\s+(\w+)", query, re.IGNORECASE)
+        if match:
+            return match.group(1)
+        return ""
+
     async def execute_query(
-        self, query: str, fetch_results: bool = True
+        self, query: str, fetch_results: bool = True, detect_primary_keys: bool = True
     ) -> QueryResult:
         """Execute MySQL query"""
         if not self.connection or not self.is_connected:
@@ -322,12 +332,22 @@ class MySQLAdapter(DatabaseAdapter):
                         for desc in cursor.description
                     ]
 
-                    return QueryResult(
+                    result = QueryResult(
                         result_type=QueryResultType.RESULTSET,
                         data=rows,
                         columns=columns,
                         execution_time=execution_time,
                     )
+
+                    # Detect primary keys if table found and detection enabled
+                    if detect_primary_keys:
+                        table = self.extract_table_name(query)
+                        if table and self.profile.default_schema:
+                            result.primary_keys = await self.get_primary_keys(
+                                self.profile.default_schema, table
+                            )
+
+                    return result
                 else:
                     # UPDATE/INSERT/DELETE query
                     affected_rows = cursor.rowcount
@@ -461,6 +481,16 @@ class MySQLAdapter(DatabaseAdapter):
 
         return indexes
 
+    async def get_primary_keys(self, schema: str, table: str) -> List[str]:
+        """Get primary key columns for MySQL table"""
+        query = f"SHOW KEYS FROM `{schema}`.`{table}` WHERE Key_name = 'PRIMARY'"
+        result = await self.execute_query(query, detect_primary_keys=False)
+        pks = []
+        if result.result_type == QueryResultType.RESULTSET and result.data:
+            for row in result.data:
+                pks.append(row.get("Column_name", ""))
+        return pks
+
     def test_connection_sync(self) -> tuple[bool, str]:
         """Test MySQL connection synchronously"""
         try:
@@ -557,8 +587,17 @@ class PostgreSQLAdapter(DatabaseAdapter):
         """Disconnect synchronously"""
         asyncio.run(self.disconnect())
 
+    def extract_table_name(self, query: str) -> str:
+        """Extract table name from SQL query"""
+        import re
+
+        match = re.search(r"FROM\s+(\w+)", query, re.IGNORECASE)
+        if match:
+            return match.group(1)
+        return ""
+
     async def execute_query(
-        self, query: str, fetch_results: bool = True
+        self, query: str, fetch_results: bool = True, detect_primary_keys: bool = True
     ) -> QueryResult:
         """Execute PostgreSQL query"""
         if not self.connection or not self.is_connected:
@@ -590,12 +629,23 @@ class PostgreSQLAdapter(DatabaseAdapter):
                         for desc in cursor.description
                     ]
 
-                    return QueryResult(
+                    result = QueryResult(
                         result_type=QueryResultType.RESULTSET,
                         data=rows,
                         columns=columns,
                         execution_time=execution_time,
                     )
+
+                    # Detect primary keys if table found and detection enabled
+                    if detect_primary_keys:
+                        table = self.extract_table_name(query)
+                        if table:
+                            schema = self.profile.default_schema or "public"
+                            result.primary_keys = await self.get_primary_keys(
+                                schema, table
+                            )
+
+                    return result
                 else:
                     # UPDATE/INSERT/DELETE query
                     affected_rows = cursor.rowcount
@@ -659,8 +709,8 @@ class PostgreSQLAdapter(DatabaseAdapter):
             temp_connection = psycopg2.connect(**connect_params)
 
             query = """
-                SELECT schema_name 
-                FROM information_schema.schemata 
+                SELECT schema_name
+                FROM information_schema.schemata
                 WHERE schema_name NOT IN ('information_schema', 'pg_catalog', 'pg_toast', 'pg_temp_1', 'pg_toast_temp_1')
                 ORDER BY schema_name
             """
@@ -839,8 +889,8 @@ class PostgreSQLAdapter(DatabaseAdapter):
         """Get list of tables in PostgreSQL schema (old method using execute_query)"""
         logger.info(f"PostgreSQL: Getting tables for schema '{schema}' (old method)")
         query = f"""
-            SELECT table_name 
-            FROM information_schema.tables 
+            SELECT table_name
+            FROM information_schema.tables
             WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE'
             ORDER BY table_name
         """
@@ -988,7 +1038,7 @@ class PostgreSQLAdapter(DatabaseAdapter):
         """Get columns for PostgreSQL table (old method)"""
         query = f"""
             SELECT column_name, data_type, is_nullable, column_default
-            FROM information_schema.columns 
+            FROM information_schema.columns
             WHERE table_schema = '{schema}' AND table_name = '{table}'
             ORDER BY ordinal_position
         """
@@ -1096,6 +1146,23 @@ class PostgreSQLAdapter(DatabaseAdapter):
         except Exception as e:
             logger.error(f"PostgreSQL get_indexes error for {schema}.{table}: {e}")
             return []
+
+    async def get_primary_keys(self, schema: str, table: str) -> List[str]:
+        """Get primary key columns for PostgreSQL table"""
+        query = f"""
+        SELECT kcu.column_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+        ON tc.constraint_name = kcu.constraint_name
+        WHERE tc.table_schema = '{schema}' AND tc.table_name = '{table}' AND tc.constraint_type = 'PRIMARY KEY'
+        ORDER BY kcu.ordinal_position
+        """
+        result = await self.execute_query(query, detect_primary_keys=False)
+        pks = []
+        if result.result_type == QueryResultType.RESULTSET and result.data:
+            for row in result.data:
+                pks.append(row.get("column_name", ""))
+        return pks
 
     def test_connection_sync(self) -> tuple[bool, str]:
         """Test PostgreSQL connection synchronously"""

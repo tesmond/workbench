@@ -5,6 +5,7 @@ Enhanced database browser with full MySQL object support.
 import asyncio
 import logging
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import (
@@ -16,7 +17,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import (
     QDialog,
     QDockWidget,
@@ -146,26 +147,24 @@ class DatabaseTreeItem(QTreeWidgetItem):
 
     def update_icon(self):
         """Update item icon based on type"""
-        # In a real implementation, you would load actual icons
-        # For now, we'll use text indicators
         icon_map = {
-            DatabaseObjectType.CONNECTION: "🔗",
-            DatabaseObjectType.SCHEMA: "🗃️",
-            DatabaseObjectType.TABLE: "📋",
-            DatabaseObjectType.VIEW: "👁️",
-            DatabaseObjectType.PROCEDURE: "⚙️",
-            DatabaseObjectType.FUNCTION: "🔧",
-            DatabaseObjectType.TRIGGER: "⚡",
-            DatabaseObjectType.COLUMN: "📝",
-            DatabaseObjectType.INDEX: "🔍",
-            DatabaseObjectType.FOREIGN_KEY: "🔗",
-            DatabaseObjectType.FOLDER: "📁",
+            DatabaseObjectType.CONNECTION: "link.svg",
+            DatabaseObjectType.SCHEMA: "database.svg",
+            DatabaseObjectType.TABLE: "table.svg",
+            DatabaseObjectType.VIEW: "eye.svg",
+            DatabaseObjectType.PROCEDURE: "cog.svg",
+            DatabaseObjectType.FUNCTION: "wrench.svg",
+            DatabaseObjectType.TRIGGER: "zap.svg",
+            DatabaseObjectType.COLUMN: "file-text.svg",
+            DatabaseObjectType.INDEX: "search.svg",
+            DatabaseObjectType.FOREIGN_KEY: "link.svg",
+            DatabaseObjectType.FOLDER: "folder.svg",
         }
 
-        icon_text = icon_map.get(self.object_type, "❓")
-        current_text = self.text(0)
-        if not current_text.startswith(icon_text):
-            self.setText(0, f"{icon_text} {current_text}")
+        icon_file = icon_map.get(self.object_type, "unknown.svg")
+        icon_path = Path(__file__).parent / "resources" / "icons" / icon_file
+        if icon_path.exists():
+            self.setIcon(0, QIcon(str(icon_path)))
 
     def needs_loading(self) -> bool:
         """Check if this item needs to load children"""
@@ -346,8 +345,7 @@ class DatabaseBrowser(QDockWidget):
         self.search_edit.setPlaceholderText("Filter objects...")
         self.search_edit.textChanged.connect(self.filter_objects)
 
-        refresh_btn = QPushButton("🔄")
-        refresh_btn.setMaximumWidth(30)
+        refresh_btn = QPushButton("Refresh")
         refresh_btn.clicked.connect(self.refresh_all)
         refresh_btn.setToolTip("Refresh all connections")
 
@@ -723,7 +721,7 @@ class DatabaseBrowser(QDockWidget):
                 detail_text = f"{column.name} ({data_type}) {nullable}"
                 if key:
                     detail_text += f" [{key}]"
-                col_item.setText(0, f"📝 {detail_text}")
+                col_item.setText(0, detail_text)
 
         columns_folder.loaded = True
         columns_folder.setExpanded(True)
@@ -765,7 +763,7 @@ class DatabaseBrowser(QDockWidget):
             # Display columns and uniqueness if available
             cols = index.extra_info.get("columns") if index.extra_info else None
             unique = index.extra_info.get("unique") if index.extra_info else False
-            label = f"🔍 {index.name}"
+            label = index.name
             if cols:
                 label += f" ({', '.join(cols)})"
             if unique:
@@ -779,13 +777,14 @@ class DatabaseBrowser(QDockWidget):
         """Handle loading error"""
         # Log the full error for debugging
         logger.error(
-            f"Database browser load error for item '{item.text(0) if item else 'unknown'}': {error}"
+            f"Database browser load error for item {repr(item.text(0) if item else 'unknown')}: {error}"
         )
 
         if item:
             item.takeChildren()
             error_item = DatabaseTreeItem(item)
-            error_item.setText(0, f"❌ Error: {error}")
+            error_item.setText(0, f"Error: {error}")
+            item.loaded = True  # Prevent further loading attempts
 
         # Also show a message box for critical errors
         from PyQt6.QtWidgets import QMessageBox

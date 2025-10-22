@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QDialog,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -158,6 +159,7 @@ class SQLEditor(QWidget):
         super().__init__()
         self.connection_name = connection_name
         self.setup_ui()
+        self.results_widget.query_executed.connect(self.execute_update_query)
 
     def setup_ui(self):
         """Setup the SQL editor UI"""
@@ -403,7 +405,7 @@ class SQLEditor(QWidget):
                 loop.close()
 
             # Show result in UI
-            self.results_widget.show_result(result)
+            self.results_widget.show_result(result, sql, self.connection_name)
             self.query_executed.emit(result)
 
         except Exception as e:
@@ -419,6 +421,10 @@ class SQLEditor(QWidget):
             self.execute_btn.setEnabled(True)
             self.execute_current_btn.setEnabled(True)
             self.stop_btn.setEnabled(False)
+
+    def execute_update_query(self, sql: str):
+        """Execute update query"""
+        self._execute_sql_real(sql, fetch_results=False)
 
 
 class ResultTableModel(QAbstractTableModel):
@@ -470,8 +476,11 @@ class ResultTableModel(QAbstractTableModel):
 class SQLResultsWidget(QWidget):
     """Widget for displaying SQL query results"""
 
+    query_executed = pyqtSignal(str)
+
     def __init__(self):
         super().__init__()
+        self.changed_rows = set()
         self.setup_ui()
 
     def setup_ui(self):
@@ -492,11 +501,17 @@ class SQLResultsWidget(QWidget):
         self.copy_status_btn.setFixedSize(24, 20)
         self.copy_status_btn.clicked.connect(self.copy_status_to_clipboard)
 
+        self.save_button = QPushButton("Save")
+        self.save_button.clicked.connect(self.save_changes)
+        self.save_button.setVisible(False)
+        self.save_button.setEnabled(False)
+
         self.row_count_label = QLabel("")
         self.execution_time_label = QLabel("")
 
         status_layout.addWidget(self.status_label)
         status_layout.addWidget(self.copy_status_btn)
+        status_layout.addWidget(self.save_button)
         status_layout.addStretch()
         status_layout.addWidget(self.row_count_label)
         status_layout.addWidget(self.execution_time_label)
@@ -512,9 +527,13 @@ class SQLResultsWidget(QWidget):
             clipboard = QApplication.clipboard()
             clipboard.setText(status_text)
 
-    def show_result(self, result: QueryResult):
+    def show_result(
+        self, result: QueryResult, sql: str = "", connection_name: str = ""
+    ):
         """Display query result"""
         self.clear_results()
+        self.sql = sql
+        self.connection_name = connection_name
 
         if result.result_type == QueryResultType.RESULTSET:
             self.show_resultset(result)
@@ -552,6 +571,22 @@ class SQLResultsWidget(QWidget):
         table.setAlternatingRowColors(True)
         table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
 
+        # Check if editable
+        self.table_name = self.extract_table_name(self.sql)
+        self.result = result
+        self.table = table
+        if self.table_name and result.primary_keys:
+            table.setEditTriggers(
+                QTableWidget.EditTrigger.DoubleClicked
+                | QTableWidget.EditTrigger.EditKeyPressed
+            )
+            self.original_data = [row.copy() for row in result.data]
+            self.changed_rows = set()
+            table.itemChanged.connect(self.on_item_changed)
+            self.save_button.setVisible(True)
+        else:
+            self.save_button.setVisible(False)
+
         # Add to tabs
         self.tab_widget.addTab(table, "Result")
 
@@ -584,6 +619,80 @@ class SQLResultsWidget(QWidget):
         if result.execution_time:
             self.execution_time_label.setText(f"{result.execution_time:.3f}s")
 
+    def extract_table_name(self, sql: str) -> str:
+        """Extract table name from SQL query"""
+        import re
+
+        match = re.search(r"FROM\s+(\w+)", sql, re.IGNORECASE)
+        if match:
+            return match.group(1)
+        return ""
+
+    def on_item_changed(self, item):
+        """Handle item change in table"""
+        row = item.row()
+        self.changed_rows.add(row)
+        self.save_button.setEnabled(True)
+
+    def save_changes(self):
+        """Generate and show update SQL"""
+        if not self.changed_rows:
+            return
+
+        updates = []
+        for row_idx in self.changed_rows:
+            original = self.original_data[row_idx]
+            current = {}
+            for col_idx in range(self.table.columnCount()):
+                item = self.table.item(row_idx, col_idx)
+                col_name = self.result.columns[col_idx]["name"]
+                current[col_name] = item.text() if item else ""
+
+            # Build WHERE
+            where_parts = []
+            for pk in self.result.primary_keys:
+                val = original[pk]
+                where_parts.append(f"{pk} = '{val}'")
+            where = " AND ".join(where_parts)
+
+            # Build SET
+            set_parts = []
+            for col, val in current.items():
+                orig_val = str(original.get(col, ""))
+                if val != orig_val:
+                    set_parts.append(f"{col} = '{val}'")
+            if set_parts:
+                update = f"UPDATE {self.table_name} SET {', '.join(set_parts)} WHERE {where};"
+                updates.append(update)
+
+        sql_text = "\n".join(updates)
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Confirm Updates")
+        layout = QVBoxLayout(dialog)
+        text_edit = QTextEdit(sql_text)
+        text_edit.setReadOnly(True)
+        layout.addWidget(text_edit)
+
+        buttons = QHBoxLayout()
+        execute_btn = QPushButton("Execute")
+        execute_btn.clicked.connect(lambda: self.execute_updates(updates, dialog))
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(dialog.close)
+        buttons.addWidget(execute_btn)
+        buttons.addWidget(cancel_btn)
+        layout.addLayout(buttons)
+
+        dialog.exec()
+
+    def execute_updates(self, updates, dialog):
+        """Execute the update queries"""
+        for update in updates:
+            self.query_executed.emit(update)
+        dialog.close()
+        self.save_button.setEnabled(False)
+        self.changed_rows.clear()
+
     def clear_results(self):
         """Clear all results"""
         self.tab_widget.clear()
@@ -591,3 +700,6 @@ class SQLResultsWidget(QWidget):
         self.execution_time_label.clear()
         self.status_label.setText("Ready")
         self.copy_status_btn.setVisible(False)
+        self.save_button.setVisible(False)
+        self.save_button.setEnabled(False)
+        self.changed_rows.clear()

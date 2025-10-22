@@ -395,7 +395,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("SQL Workbench")
         self.setObjectName("SQLWorkbenchMainWindow")
-        self.setMinimumSize(1000, 700)
+        self.setMinimumSize(640, 700)
         self.setup_window_icon()
 
         # Track current active connection
@@ -745,9 +745,9 @@ class MainWindow(QMainWindow):
                                         query = f'''-- NOTE: This table is in database '{db_name}'
 -- but your connection is configured for '{current_db}'.
 -- The query below will fail unless you switch databases.
--- 
+--
 -- To switch: Double-click the table again and choose "Yes" when prompted.
--- 
+--
 -- Query for database {db_name}:
 SELECT * FROM "{schema_name}"."{item.object_name}" LIMIT 1000;'''
                                         sql_editor.set_text(query)
